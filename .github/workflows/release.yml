@@ -28,7 +28,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       sha: ${{ steps.tag.outputs.sha || steps.release.outputs.sha }}
     steps:
-      - uses: Sn0wo2/actions/release-prepare@v1
+      - uses: Sn0wo2/actions/release-prepare@main
         id: release
         with:
           version: ${{ inputs.version || github.ref_name }}
@@ -53,7 +53,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: Sn0wo2/actions/reuse-ci@v1
+      - uses: Sn0wo2/actions/reuse-ci@main
         id: ci
         if: >-
           github.event_name == 'push' && steps.release.outputs.skip != 'true' &&
@@ -66,7 +66,7 @@ jobs:
           bun install --frozen-lockfile
           bun run ci
 
-      - uses: Sn0wo2/actions/release-tag@v1
+      - uses: Sn0wo2/actions/release-tag@main
         id: tag
         if: *bump
         with:

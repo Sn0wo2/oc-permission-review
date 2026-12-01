@@ -40,7 +40,7 @@ jobs:
         continue-on-error: true
         run: bun run lint:fix
 
-      - uses: Sn0wo2/actions/lint-fixes@v1
+      - uses: Sn0wo2/actions/lint-fixes@main
         id: patch
         if: ${{ !cancelled() }}
         with:
@@ -62,7 +62,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: Sn0wo2/actions/autofix@v1
+      - uses: Sn0wo2/actions/autofix@main
         with:
           changed: ${{ needs.check.outputs.autofix }}
           token: ${{ secrets.AUTOFIX_TOKEN || github.token }}
