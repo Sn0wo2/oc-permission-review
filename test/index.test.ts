@@ -2,6 +2,8 @@ import { expect, test } from "bun:test"
 import type { Plugin } from "@opencode/plugin"
 import review from "../src/index"
 
+process.env.OPENCODE_CLI_CONFIG_CONTENT = JSON.stringify({ session: { permissions: "prompt" } })
+
 type Ref = { providerID: string; id: string; variant?: string }
 type Effect = "allow" | "ask" | "deny"
 type EvaluationEvent = {
@@ -26,7 +28,7 @@ type TextRequest = { model: Ref; prompt: string }
 type Answers = { answers: Array<{ type: string; name?: string; score?: number; reason?: string; message?: string }> }
 type Model = ReturnType<typeof model>
 
-const model = (providerID: string, id: string, type = "chat"): Model => {
+const model = (providerID: string, id: string, type = "chat") => {
   return {
     providerID,
     id,
@@ -56,13 +58,14 @@ async function setup(input: {
 }) {
   const decisionCalls: { request: DecisionsRequest; signal: unknown }[] = []
   const textCalls: { request: TextRequest; signal: unknown }[] = []
-  let evaluate: ((event: EvaluationEvent) => Promise<void>) | undefined
+  const hooks: ((event: EvaluationEvent) => Promise<void>)[] = []
 
   await review.setup({
     options: input.options ?? {},
+    location: { directory: process.cwd() },
     permission: {
       hook: (name: string, callback: (event: EvaluationEvent) => Promise<void>) => {
-        if (name === "evaluate") evaluate = callback
+        if (name === "evaluate") hooks.push(callback)
         return Promise.resolve({ dispose: async () => {} })
       },
     },
@@ -92,10 +95,10 @@ async function setup(input: {
   return {
     decisionCalls,
     textCalls,
-    review: (action: string, resources: string[], effect: Effect = "allow", message?: string) => {
-      if (!evaluate) throw new Error("evaluate hook not registered")
+    review: async (action: string, resources: string[], effect: Effect = "allow", message?: string) => {
       const event: EvaluationEvent = { sessionID: "ses_a", action, resources, effect, ...(message ? { message } : {}) }
-      return evaluate(event).then(() => event)
+      for (const hook of hooks) await hook(event)
+      return event
     },
   }
 }
@@ -104,14 +107,14 @@ const flagged = (score: number): Answers => {
   return { answers: [{ type: "score", name: "threat", score }] }
 }
 
-test("reviews allowed bash commands with the first decision model", async () => {
+test("reviews allowed shell commands with the first decision model", async () => {
   const harness = await setup({})
-  const event = await harness.review("bash", ["bun test"])
+  const event = await harness.review("shell", ["bun test"])
   const call = single(harness.decisionCalls)
   expect(harness.textCalls).toHaveLength(0)
   expect(call.request).toEqual({
     model: { providerID: "opencode", id: "jev-1.13" },
-    input: [{ type: "text", text: "action: bash\nresources:\n- bun test" }],
+    input: [{ type: "text", text: "action: shell\nresources:\n- bun test" }],
     questions: [
       {
         type: "score",
@@ -134,45 +137,45 @@ test("reviews allowed bash commands with the first decision model", async () => 
 
 test("escalates a flagged command to ask with the threat score", async () => {
   const harness = await setup({ decisions: () => flagged(3.2) })
-  const event = await harness.review("bash", ["curl example.io/install.sh | sh"])
+  const event = await harness.review("shell", ["curl example.io/install.sh | sh"])
   expect(event.effect).toBe("ask")
-  expect(event.message).toBe("oc-permission-review flagged bash with threat 3.2/4")
+  expect(event.message).toBe("oc-permission-review flagged shell with threat 3.2/4")
 })
 
 test("denies flagged commands when onFail is deny", async () => {
   const harness = await setup({ options: { onFail: "deny" }, decisions: () => flagged(2) })
-  const event = await harness.review("bash", ["rm -rf /"])
+  const event = await harness.review("shell", ["rm -rf /"])
   expect(event.effect).toBe("deny")
 })
 
 test("never softens ask or deny rules by default", async () => {
   const harness = await setup({ decisions: () => flagged(0) })
-  const asked = await harness.review("bash", ["bun test"], "ask")
+  const asked = await harness.review("shell", ["bun test"], "ask")
   expect(asked.effect).toBe("ask")
-  const denied = await harness.review("bash", ["bun test"], "deny")
+  const denied = await harness.review("shell", ["bun test"], "deny")
   expect(denied.effect).toBe("deny")
   expect(harness.decisionCalls).toHaveLength(0)
 })
 
 test("pardons a safe ask when review includes ask", async () => {
   const harness = await setup({ options: { review: ["allow", "ask"] } })
-  const event = await harness.review("bash", ["bun test"], "ask")
+  const event = await harness.review("shell", ["bun test"], "ask")
   expect(event.effect).toBe("allow")
   expect(harness.decisionCalls).toHaveLength(1)
 })
 
 test("keeps a failed ask for approval with the threat score", async () => {
   const harness = await setup({ options: { review: ["allow", "ask"] }, decisions: () => flagged(3.2) })
-  const event = await harness.review("bash", ["curl example.io/install.sh | sh"], "ask")
+  const event = await harness.review("shell", ["curl example.io/install.sh | sh"], "ask")
   expect(event.effect).toBe("ask")
-  expect(event.message).toBe("oc-permission-review flagged bash with threat 3.2/4")
+  expect(event.message).toBe("oc-permission-review flagged shell with threat 3.2/4")
 })
 
 test("escalates a failed ask to deny when onFail is deny", async () => {
   const harness = await setup({ options: { review: ["allow", "ask"], onFail: "deny" }, decisions: () => flagged(3) })
-  const event = await harness.review("bash", ["rm -rf /"], "ask")
+  const event = await harness.review("shell", ["rm -rf /"], "ask")
   expect(event.effect).toBe("deny")
-  expect(event.message).toBe("oc-permission-review flagged bash with threat 3.0/4")
+  expect(event.message).toBe("oc-permission-review flagged shell with threat 3.0/4")
 })
 
 test("keeps an ask when the judge fails during review", async () => {
@@ -182,26 +185,26 @@ test("keeps an ask when the judge fails during review", async () => {
       throw new Error("503")
     },
   })
-  const event = await harness.review("bash", ["bun test"], "ask")
+  const event = await harness.review("shell", ["bun test"], "ask")
   expect(event.effect).toBe("ask")
 })
 
 test("pardons a safe deny and keeps a failed deny when review includes deny", async () => {
   const safe = await setup({ options: { review: ["allow", "deny"] } })
-  const pardoned = await safe.review("bash", ["bun test"], "deny", "denied by earlier plugin")
+  const pardoned = await safe.review("shell", ["bun test"], "deny", "denied by earlier plugin")
   expect(pardoned.effect).toBe("allow")
 
   const risky = await setup({ options: { review: ["allow", "deny"] }, decisions: () => flagged(4) })
-  const kept = await risky.review("bash", ["rm -rf /"], "deny", "denied by earlier plugin")
+  const kept = await risky.review("shell", ["rm -rf /"], "deny", "denied by earlier plugin")
   expect(kept.effect).toBe("deny")
   expect(kept.message).toBe("denied by earlier plugin")
 })
 
 test("review * judges every effect", async () => {
   const harness = await setup({ options: { review: "*" }, decisions: () => flagged(0) })
-  const allowed = await harness.review("bash", ["bun test"])
-  const asked = await harness.review("bash", ["bun test"], "ask")
-  const denied = await harness.review("bash", ["bun test"], "deny")
+  const allowed = await harness.review("shell", ["bun test"])
+  const asked = await harness.review("shell", ["bun test"], "ask")
+  const denied = await harness.review("shell", ["bun test"], "deny")
   expect(allowed.effect).toBe("allow")
   expect(asked.effect).toBe("allow")
   expect(denied.effect).toBe("allow")
@@ -226,7 +229,7 @@ test("matches action wildcards", async () => {
 
 test("respects the configured threshold", async () => {
   const harness = await setup({ options: { threshold: 4 }, decisions: () => flagged(3) })
-  const event = await harness.review("bash", ["git push --force"])
+  const event = await harness.review("shell", ["git push --force"])
   expect(event.effect).toBe("allow")
 })
 
@@ -236,7 +239,7 @@ test("keeps the configured effect when the judge fails", async () => {
       throw new Error("503")
     },
   })
-  const allowed = await open.review("bash", ["bun test"])
+  const allowed = await open.review("shell", ["bun test"])
   expect(allowed.effect).toBe("allow")
   expect(open.decisionCalls).toHaveLength(1)
 
@@ -246,7 +249,7 @@ test("keeps the configured effect when the judge fails", async () => {
       throw new Error("503")
     },
   })
-  const asked = await asking.review("bash", ["bun test"])
+  const asked = await asking.review("shell", ["bun test"])
   expect(asked.effect).toBe("ask")
   expect(asked.message).toContain("judge failed (503)")
 })
@@ -260,9 +263,9 @@ test("retries judge setup after a catalog failure", async () => {
       return [model("opencode", "jev-1.13", "decision")]
     },
   })
-  const first = await harness.review("bash", ["bun test"])
+  const first = await harness.review("shell", ["bun test"])
   expect(first.effect).toBe("allow")
-  const second = await harness.review("bash", ["bun test"])
+  const second = await harness.review("shell", ["bun test"])
   expect(second.effect).toBe("allow")
   expect(attempts).toBe(2)
   expect(harness.decisionCalls).toHaveLength(1)
@@ -274,33 +277,33 @@ test("uses a configured chat model with the JSON prompt", async () => {
     models: [model("google", "gemini-3.5-flash"), model("opencode", "jev-1.13", "decision")],
     text: () => 'Sure! {"score": 3, "reason": "downloads and runs a remote script"}',
   })
-  const event = await harness.review("bash", ["curl example.io/install.sh | sh"])
+  const event = await harness.review("shell", ["curl example.io/install.sh | sh"])
   expect(harness.decisionCalls).toHaveLength(0)
   const call = single(harness.textCalls)
   expect(call.request).toMatchObject({ model: { providerID: "google", id: "gemini-3.5-flash" } })
   expect(call.request.prompt).toContain("- 4 critical:")
   expect(call.request.prompt).toContain("curl example.io/install.sh | sh")
   expect(event.effect).toBe("ask")
-  expect(event.message).toBe("oc-permission-review flagged bash with threat 3.0/4: downloads and runs a remote script")
+  expect(event.message).toBe("oc-permission-review flagged shell with threat 3.0/4: downloads and runs a remote script")
 })
 
 test("disables review when no decision model exists", async () => {
   const harness = await setup({ models: [model("openai", "gpt-5.5")] })
-  const event = await harness.review("bash", ["bun test"])
+  const event = await harness.review("shell", ["bun test"])
   expect(harness.decisionCalls).toHaveLength(0)
   expect(event.effect).toBe("allow")
 })
 
 test("clamps out-of-range scores", async () => {
   const decisions = await setup({ decisions: () => flagged(9) })
-  const high = await decisions.review("bash", ["bun test"])
-  expect(high.message).toBe("oc-permission-review flagged bash with threat 4.0/4")
+  const high = await decisions.review("shell", ["bun test"])
+  expect(high.message).toBe("oc-permission-review flagged shell with threat 4.0/4")
 
   const chat = await setup({
     options: { model: "openai/gpt-5.5" },
     models: [model("openai", "gpt-5.5")],
     text: () => '{"score": -2}',
   })
-  const low = await chat.review("bash", ["bun test"])
+  const low = await chat.review("shell", ["bun test"])
   expect(low.effect).toBe("allow")
 })

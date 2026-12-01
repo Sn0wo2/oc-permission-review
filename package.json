@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "license": "Apache-2.0",
-  "description": "OpenCode2 plugin that reviews auto-allowed tool permissions with a decision model and escalates risky ones",
+  "description": "OpenCode2 plugin that reviews auto-allowed tool permissions with a decision model, escalates risky ones, and asks before reading or editing files ignored by .gitignore",
   "keywords": [
     "opencode",
     "opencode2",
@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@opencode/plugin": "2.2.7",
+    "isomorphic-git": "1.44.19",
     "minimatch": "11.0.4"
   },
   "overrides": {
