@@ -30,8 +30,9 @@
     "ci": "bun run lint && bun run check && bun run test && bun run security"
   },
   "dependencies": {
-    "@opencode/plugin": "2.2.7",
-    "isomorphic-git": "1.44.19",
+    "@opencode/plugin": "2.5.1",
+    "isomorphic-git": "1.45.10",
+    "jsonc-parser": "3.3.1",
     "minimatch": "11.0.10"
   },
   "overrides": {
@@ -40,8 +41,8 @@
     "minimatch": "11.0.10"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.5",
-    "@types/bun": "^1.4.4",
+    "@biomejs/biome": "^2.6.11",
+    "@types/bun": "^1.4.5",
     "typescript": "^7.0.2"
   }
 }
